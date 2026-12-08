@@ -4,9 +4,9 @@ A Herdr mod that shows the pipeline of a [Knockout](https://knockout.fightclub.p
 
 The panel follows the focused terminal. When that terminal isn't a ko session with a pipeline, the panel folds away and comes back when you focus one.
 
-<video src="media/ko-pipeline-demo.mp4" controls muted width="100%"></video>
+[![ko building a tip calculator through a four-step pipeline, shown in the panel](media/ko-pipeline-demo.gif)](media/ko-pipeline-demo.mp4)
 
-If the video doesn't play, [download the demo](media/ko-pipeline-demo.mp4) (37 seconds, sped up about 5x).
+The demo runs 37 seconds at about 5x speed. Click it for the [full-quality video](media/ko-pipeline-demo.mp4).
 
 ## Requirements
 
