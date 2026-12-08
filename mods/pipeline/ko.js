@@ -2,6 +2,7 @@
 // holds ko credentials; ko does its own auth.
 
 import { exec } from "herdr";
+import { parseModels } from "./models.js";
 
 const TIMEOUT_MS = 20000;
 
@@ -34,10 +35,7 @@ export async function listPipelines(bin) {
 }
 
 /** @param {string} bin */
-export async function listModels(bin) {
-  const j = await ko(bin, ["pipeline", "models", "--json"]);
-  return (Array.isArray(j.models) ? j.models : []).map((m) => ({ id: String(m.id), name: String(m.name ?? m.id) }));
-}
+export const listModels = async (bin) => parseModels(await ko(bin, ["pipeline", "models", "--json"]));
 
 /** @param {string} bin @param {string} id @param {string} step @param {string[]} models */
 export const setModels = (bin, id, step, models) => ko(bin, ["pipeline", "set-models", id, step, models.join(",")]);

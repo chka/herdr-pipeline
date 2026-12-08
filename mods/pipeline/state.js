@@ -94,6 +94,3 @@ export function shortModel(id) {
 
 /** @param {unknown} n */
 export const money = (n) => `$${(Number(n) || 0).toFixed(4)}`;
-
-/** @param {string} text */
-export const splitModels = (text) => text.split(",").map((m) => m.trim()).filter(Boolean);

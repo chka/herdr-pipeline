@@ -5,10 +5,11 @@
 // models only by running `ko pipeline set-models`.
 
 import { View, div } from "gpui-kit";
-import { h_flex, v_flex, Input, InputState } from "gpui-base";
+import { h_flex, v_flex, v_virtual_list, Input, InputState, Scrollbar } from "gpui-base";
 import { agents, checking, exec, focused, home, layout, props, readTextFile, run, theme, watchFolder, window, writeTextFile } from "herdr";
 import * as fs from "fs/promises";
-import { commandPath, isLive, isSessionFile, matchSession, money, parseState, shortModel, splitModels } from "./state.js";
+import { commandPath, isLive, isSessionFile, matchSession, money, parseState } from "./state.js";
+import { modelLabel, moveUp, nameIndex, pickerRows, price, toggle } from "./models.js";
 import { listModels, listPipelines, setModels } from "./ko.js";
 
 const MOD = "pipeline";
@@ -20,7 +21,8 @@ const RESCAN_MS = 15000; // stale files age out even when nothing in the folder 
 const NO_FOLDER_MS = 3000;
 const FOCUS_MS = 500;
 const PID_CACHE_MS = 5000;
-const SUGGEST = 24;
+const ROW_H = 26; // picker rows, headers included: one height lets the list window itself
+const LIST_H = 264;
 const SWITCH_WAIT_MS = 10000; // past this ko is taken not to read requests (an older ko)
 const NOTICE_MS = 8000;
 const SPIN = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
@@ -45,7 +47,9 @@ export default class Pipeline extends View {
     this.alive = new Map();
     this.sticky = null; // the session shown while focus sits on a non-terminal (this panel)
     this.want = null; // last open/fold decision, so a person's own resize is not fought
-    this.cfg = { bin: null, pipelines: null, models: null, loading: false };
+    this.cfg = { bin: null, pipelines: null, loading: false };
+    this.models = { bin: null, list: null, names: new Map(), loading: false, error: null }; // ko's catalogue, for real names
+    this.rowsMemo = null;
     this.busy = false;
     this.error = null;
     this.notice = null;
@@ -129,8 +133,10 @@ export default class Pipeline extends View {
       this.want = want;
       this.fold(!want);
       changed = true;
+      if (want && bin) this.loadModels(cx, bin); // once per opening; the editor refreshes it too
     }
     if (want && bin && (bin !== this.cfg.bin || (!this.cfg.pipelines && !this.cfg.loading && !this.error))) this.loadConfig(cx, bin);
+    if (want && bin && bin !== this.models.bin && !this.models.loading) this.loadModels(cx, bin);
     if (this.settleSwitch(cx)) changed = true;
     const shown = this.liveNotice(s)?.at ?? null;
     if (shown !== this.noticeShown) { this.noticeShown = shown; changed = true; }
@@ -204,18 +210,37 @@ export default class Pipeline extends View {
   }
 
   loadConfig(cx, bin) {
-    const keep = this.cfg.bin === bin;
-    this.cfg = { bin, pipelines: keep ? this.cfg.pipelines : null, models: keep ? this.cfg.models : null, loading: true };
+    this.error = null; // a previous session's or a previous try's failure
+    this.cfg = { bin, pipelines: this.cfg.bin === bin ? this.cfg.pipelines : null, loading: true };
     cx.spawn(async (cx) => {
       try {
-        const [pipelines, models] = await Promise.all([listPipelines(bin), this.cfg.models ? Promise.resolve(this.cfg.models) : listModels(bin)]);
-        this.cfg = { bin, pipelines, models, loading: false };
+        this.cfg = { bin, pipelines: await listPipelines(bin), loading: false };
       } catch (/** @type {any} */ e) {
         this.error = String(e?.message ?? e);
         this.cfg = { ...this.cfg, loading: false };
       }
       cx.notify();
     });
+  }
+
+  // A failure keeps whatever list was loaded before; names fall back to short ids.
+  loadModels(cx, bin) {
+    if (this.models.loading && this.models.bin === bin) return;
+    const keep = this.models.bin === bin;
+    this.models = { ...this.models, bin, list: keep ? this.models.list : null, names: keep ? this.models.names : new Map(), loading: true };
+    cx.spawn(async (cx) => {
+      try {
+        const list = await listModels(bin);
+        this.models = { bin, list, names: nameIndex(list), loading: false, error: null };
+      } catch (/** @type {any} */ e) {
+        this.models = { ...this.models, loading: false, error: String(e?.message ?? e) };
+      }
+      cx.notify();
+    });
+  }
+
+  label(id) {
+    return modelLabel(this.models.names, id);
   }
 
   render() {
@@ -250,38 +275,36 @@ export default class Pipeline extends View {
     const st = p.steps.find((x) => x.name === step);
     this.closeEditor();
     this.target = p.id;
-    const input = InputState.new({ placeholder: "fc:provider/model, …", value: (st?.models ?? []).join(", ") });
-    input.on("change", (_e, cx) => cx.notify());
-    input.on("submit", (_e, cx) => this.save(cx));
-    this.editor = { pipeline: p.id, step, input };
-    input.focus();
+    const search = InputState.new({ placeholder: "Search models, providers…" });
+    search.on("change", (_e, cx) => cx.notify());
+    this.editor = { pipeline: p.id, step, selected: [...(st?.models ?? [])], search };
+    search.focus();
+    if (this.cfg.bin) this.loadModels(cx, this.cfg.bin);
     cx.notify();
   }
 
   closeEditor() {
-    this.editor?.input.release();
+    this.editor?.search.release();
     this.editor = null;
   }
 
   save(cx) {
     const ed = this.editor;
     if (!ed) return;
-    const models = splitModels(ed.input.value());
-    if (!models.length) { this.error = "Give the step at least one model."; cx.notify(); return; }
+    if (!ed.selected.length) { this.error = "Pick at least one model for the step."; cx.notify(); return; }
     const name = this.cfg.pipelines?.find((p) => p.id === ed.pipeline)?.name ?? ed.pipeline;
     this.closeEditor();
-    this.act(cx, () => setModels(this.cfg.bin ?? "ko", ed.pipeline, ed.step, models), `${name} / ${ed.step} saved`);
+    this.act(cx, () => setModels(this.cfg.bin ?? "ko", ed.pipeline, ed.step, ed.selected), `${name} / ${ed.step} saved`);
   }
 
-  suggest(cx, id) {
-    const ed = this.editor;
-    if (!ed) return;
-    const parts = ed.input.value().split(",");
-    parts[parts.length - 1] = ` ${id}`;
-    const next = parts.map((x) => x.trim()).filter(Boolean);
-    ed.input.set_value(`${next.join(", ")}, `);
-    ed.input.focus();
-    cx.notify();
+  // Filtering a few hundred models is cheap, but not worth redoing on every frame.
+  rows(query) {
+    const list = this.models.list ?? [];
+    const m = this.rowsMemo;
+    if (m && m.list === list && m.query === query) return m.rows;
+    const rows = pickerRows(list, query);
+    this.rowsMemo = { list, query, rows };
+    return rows;
   }
 
   // ---- drawing
@@ -337,7 +360,7 @@ export default class Pipeline extends View {
     const marker = current
       ? (s.state === "working" ? div().frames(SPIN, 90).text_color(t.accent_foreground) : div().child(s.state === "blocked" ? "!" : "•").text_color(t.accent_foreground))
       : div().child(done ? "✓" : String(i + 1)).text_color(done ? t.done : t.dim);
-    const models = step.models.length ? step.models.map(shortModel).join(" · ") : "default model";
+    const models = step.models.length ? step.models.map((m) => this.label(m)).join(" · ") : "default model";
     return h_flex().id(`step-${i}`).gap(8).items_start().p(8).rounded(8).border_1()
       .bg(current ? t.raised : t.surface)
       .border_color(current ? (s.state === "blocked" ? t.blocked : t.accent) : t.border)
@@ -410,8 +433,8 @@ export default class Pipeline extends View {
   loadConfigFrom(cx, bin) {
     this.error = null;
     this.notice = null;
-    this.cfg = { ...this.cfg, models: null };
     this.loadConfig(cx, bin);
+    this.loadModels(cx, bin);
     cx.notify();
   }
 
@@ -442,36 +465,58 @@ export default class Pipeline extends View {
         .on_click((_e, cx) => { if (editing) { this.closeEditor(); cx.notify(); } else this.openEditor(cx, p.id, st.name); })
         .child(div().w(84).flex_none().truncate().font_semibold().child(st.name))
         .child(div().flex_1().min_w(0).text_size(11).text_color(t.muted).hover((s) => s.text_color(t.accent))
-          .child(st.models.length ? st.models.map(shortModel).join(" · ") : "default model")));
+          .child(st.models.length ? st.models.map((m) => this.label(m)).join(" · ") : "default model")));
     return editing ? box.child(this.editorBody(t, p, st)) : box;
   }
 
   editorBody(t, p, st) {
     const ed = this.editor;
-    const text = ed.input.value();
-    const chosen = new Set(splitModels(text));
-    const last = (text.split(",").pop() ?? "").trim().toLowerCase();
-    const models = this.cfg.models ?? [];
-    const hits = [];
-    for (const m of models) {
-      if (hits.length >= SUGGEST) break;
-      if (chosen.has(m.id)) continue;
-      if (!last || m.id.toLowerCase().includes(last) || m.name.toLowerCase().includes(last)) hits.push(m);
-    }
-    return v_flex().gap(4)
-      .child(div().text_size(10).text_color(t.dim).child(`Editing ${p.name} / ${st.name}. Comma-separated; the first is primary.`))
-      .child(div().id("models-input").h(28).px(8).flex().items_center().rounded(6).border_1().border_color(t.accent).bg(t.background)
+    const rows = this.rows(ed.search.value());
+    const picked = new Set(ed.selected);
+    const byId = this.models.list ? new Map(this.models.list.map((m) => [m.id, m])) : new Map();
+    const chips = ed.selected.map((id, i) => h_flex().id(`sel-${i}`).gap(6).items_center().px(6).h(24).rounded(4).bg(t.raised)
+      .child(div().w(14).flex_none().text_size(10).text_color(i === 0 ? t.accent : t.dim).child(String(i + 1)))
+      .child(div().flex_1().min_w(0).truncate().text_size(11).child(this.label(id)))
+      .when(Boolean(byId.get(id) && price(byId.get(id))), (el) => el.child(div().flex_none().text_size(10).text_color(t.dim).child(price(byId.get(id)))))
+      .when(i > 0, (el) => el.child(div().id(`up-${i}`).px(3).text_color(t.dim).cursor_pointer().hover((x) => x.text_color(t.foreground))
+        .tooltip("Move up").on_click((_e, cx) => { ed.selected = moveUp(ed.selected, i); cx.notify(); }).child("↑")))
+      .child(div().id(`rm-${i}`).px(3).text_color(t.dim).cursor_pointer().hover((x) => x.text_color(t.blocked))
+        .tooltip("Remove").on_click((_e, cx) => { ed.selected = ed.selected.filter((x) => x !== id); cx.notify(); }).child("×")));
+    const status = this.models.error
+      ? div().text_size(11).text_color(t.blocked).child(`Model list failed: ${this.models.error}`)
+      : !this.models.list ? div().text_size(11).text_color(t.dim).child("Loading models…") : null;
+    return v_flex().gap(6)
+      .child(div().text_size(10).text_color(t.dim).child(`Editing the saved pipeline ${p.name} / ${st.name}. The first model is the primary.`))
+      .child(ed.selected.length ? v_flex().gap(2).children(chips) : div().text_size(11).text_color(t.dim).child("No models picked."))
+      .child(div().id("models-search").h(28).px(8).flex().items_center().rounded(6).border_1().border_color(t.accent).bg(t.background)
         .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-        .child(Input.new(ed.input).w_full().h_full().text_size(11).text_color(t.foreground)))
-      .child(v_flex().id("suggest").max_h(180).overflow_y_scrollbar().gap(1)
-        .children(hits.map((m, i) => h_flex().id(`sug-${i}`).gap(6).px(6).py(2).rounded(4).cursor_pointer().hover((s) => s.bg(t.hover))
-          .on_click((_e, cx) => this.suggest(cx, m.id))
-          .child(div().flex_1().min_w(0).truncate().text_size(11).child(m.id))
-          .when(m.name && m.name !== m.id, (el) => el.child(div().flex_none().max_w(110).truncate().text_size(10).text_color(t.dim).child(m.name)))))
-        .when(!hits.length, (el) => el.child(div().text_size(11).text_color(t.dim).child(models.length ? "No other model matches." : "Model list not loaded; type ids directly."))))
+        .child(Input.new(ed.search).w_full().h_full().text_size(11).text_color(t.foreground)))
+      .when(Boolean(status), (el) => el.child(status))
+      .when(Boolean(this.models.list), (el) => el.child(rows.length
+        // Only the rows on screen are built each frame: the catalogue runs to hundreds.
+        ? div().relative().h(Math.min(LIST_H, rows.length * ROW_H)).rounded(6).border_1().border_color(t.border).bg(t.background)
+          .child(v_virtual_list("model-rows", rows.length, ROW_H, (i) => (rows[i].kind === "head" ? `h:${rows[i].provider}` : `m:${rows[i].model.id}`),
+            (range) => rows.slice(range.start, range.end).map((r) => this.pickerRow(t, r, picked))).size_full())
+          .child(Scrollbar.vertical("model-rows").absolute().inset_0())
+        : div().text_size(11).text_color(t.dim).child("No model matches.")))
       .child(h_flex().gap(6).justify_end()
         .child(this.button(t, "cancel", "Cancel", (_e, cx) => { this.closeEditor(); cx.notify(); }))
         .child(this.button(t, "save", "Save", (_e, cx) => this.save(cx), { primary: true })));
+  }
+
+  pickerRow(t, r, picked) {
+    if (r.kind === "head") {
+      return h_flex().h(ROW_H).px(8).items_end().pb(3).gap(6).text_size(10).text_color(t.dim)
+        .child(div().flex_1().min_w(0).truncate().font_semibold().child(r.provider.toUpperCase()))
+        .child(div().child(String(r.count)));
+    }
+    const m = r.model, on = picked.has(m.id), cost = price(m);
+    return h_flex().id(`pick-${m.id}`).h(ROW_H).px(8).gap(8).items_center().cursor_pointer().hover((x) => x.bg(t.hover))
+      .on_click((_e, cx) => { if (this.editor) { this.editor.selected = toggle(this.editor.selected, m.id); cx.notify(); } })
+      .child(div().size(14).flex_none().rounded(3).border_1().border_color(on ? t.accent : t.input).bg(on ? t.accent : t.background)
+        .flex().items_center().justify_center().text_size(10).text_color(t.accent_foreground).child(on ? "✓" : ""))
+      .child(div().flex_1().min_w(0).truncate().text_size(11).text_color(on ? t.foreground : t.muted).child(m.name))
+      .when(Boolean(cost), (el) => el.child(div().flex_none().text_size(10).text_color(t.dim).child(cost)));
   }
 
   async close() {
