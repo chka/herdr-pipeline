@@ -17,7 +17,7 @@ If the video doesn't play, [download the demo](media/ko-pipeline-demo.mp4) (37 s
 
 Run `./install.sh` from this repository. It copies the mod into `~/.config/herdr-app/mods/pipeline` (or `$HERDR_APP_HOME/mods/pipeline`) and runs `herdr-app check` on it. A running Herdr window picks it up without a restart.
 
-You can also ask your Herdr agent to add the mod from https://github.com/fightclub/herdr-pipeline.
+You can also ask your Herdr agent to add the mod from https://github.com/chka/herdr-pipeline.
 
 ## What it runs and touches
 
