@@ -5,7 +5,7 @@
 import { shortModel } from "./state.js";
 
 /** @typedef {{ id: string, name: string, provider: string, inputPer1M: number, outputPer1M: number }} Model */
-/** @typedef {{ kind: "head", provider: string, count: number } | { kind: "model", model: Model }} Row */
+/** @typedef {{ kind: "head", provider: string, count: number } | { kind: "model", model: Model, sel?: boolean }} Row */
 
 /** @param {any} j @returns {Model[]} */
 export function parseModels(j) {
@@ -35,8 +35,20 @@ export const price = (m) => (m.inputPer1M || m.outputPer1M ? `$${num(m.inputPer1
 
 // Every word of the query must appear in the name, provider or id.
 /** @param {Model[]} models @param {string} query @returns {Row[]} */
-export function pickerRows(models, query) {
+export function pickerRows(models, query, selected = []) {
   const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+  /** @type {Row[]} */
+  const top = [];
+  // The step's own models come first and ticked, including ones the catalogue
+  // does not list (aliases such as claude-opus-latest), which have no row below.
+  if (!words.length && selected.length) {
+    const byId = new Map(models.map((m) => [m.id, m]));
+    top.push({ kind: "head", provider: "Selected", count: selected.length });
+    for (const id of selected) {
+      const model = byId.get(id) ?? { id, name: shortModel(id), provider: "", inputPer1M: 0, outputPer1M: 0 };
+      top.push({ kind: "model", model, sel: true });
+    }
+  }
   const groups = new Map();
   for (const m of models) {
     if (words.length) {
@@ -47,7 +59,7 @@ export function pickerRows(models, query) {
     if (g) g.push(m); else groups.set(m.provider, [m]);
   }
   /** @type {Row[]} */
-  const rows = [];
+  const rows = top;
   for (const provider of [...groups.keys()].sort((a, b) => a.localeCompare(b))) {
     const list = groups.get(provider).sort((a, b) => a.name.localeCompare(b.name));
     rows.push({ kind: "head", provider, count: list.length });

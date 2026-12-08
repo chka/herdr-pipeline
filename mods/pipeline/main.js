@@ -294,16 +294,27 @@ export default class Pipeline extends View {
     if (!ed.selected.length) { this.error = "Pick at least one model for the step."; cx.notify(); return; }
     const name = this.cfg.pipelines?.find((p) => p.id === ed.pipeline)?.name ?? ed.pipeline;
     this.closeEditor();
-    this.act(cx, () => setModels(this.cfg.bin ?? "ko", ed.pipeline, ed.step, ed.selected), `${name} / ${ed.step} saved`);
+    this.act(cx, async () => {
+      await setModels(this.cfg.bin ?? "ko", ed.pipeline, ed.step, ed.selected);
+      // The session keeps the pipeline it loaded, here and on the server, until
+      // ko swaps it back in; ask it to when the edited pipeline is the running one.
+      const s = this.current();
+      if (s && s.pipeline?.id === ed.pipeline && /^[A-Za-z0-9_-]+$/.test(s.session)) {
+        const path = commandPath(this.dir, s.session);
+        const old = await readTextFile(path).catch(() => null);
+        await writeTextFile(path, JSON.stringify({ action: "reload", id: ed.pipeline, at: Date.now() }), old);
+      }
+    }, `${name} / ${ed.step} saved`);
   }
 
   // Filtering a few hundred models is cheap, but not worth redoing on every frame.
-  rows(query) {
+  rows(query, selected) {
     const list = this.models.list ?? [];
+    const sel = selected.join("\n");
     const m = this.rowsMemo;
-    if (m && m.list === list && m.query === query) return m.rows;
-    const rows = pickerRows(list, query);
-    this.rowsMemo = { list, query, rows };
+    if (m && m.list === list && m.query === query && m.sel === sel) return m.rows;
+    const rows = pickerRows(list, query, selected);
+    this.rowsMemo = { list, query, sel, rows };
     return rows;
   }
 
@@ -471,7 +482,7 @@ export default class Pipeline extends View {
 
   editorBody(t, p, st) {
     const ed = this.editor;
-    const rows = this.rows(ed.search.value());
+    const rows = this.rows(ed.search.value(), ed.selected);
     const picked = new Set(ed.selected);
     const byId = this.models.list ? new Map(this.models.list.map((m) => [m.id, m])) : new Map();
     const chips = ed.selected.map((id, i) => h_flex().id(`sel-${i}`).gap(6).items_center().px(6).h(24).rounded(4).bg(t.raised)
@@ -495,12 +506,12 @@ export default class Pipeline extends View {
       .when(Boolean(this.models.list), (el) => el.child(rows.length
         // Only the rows on screen are built each frame: the catalogue runs to hundreds.
         ? div().relative().h(Math.min(LIST_H, rows.length * ROW_H)).rounded(6).border_1().border_color(t.border).bg(t.background)
-          .child(v_virtual_list("model-rows", rows.length, ROW_H, (i) => (rows[i].kind === "head" ? `h:${rows[i].provider}` : `m:${rows[i].model.id}`),
+          .child(v_virtual_list("model-rows", rows.length, ROW_H, (i) => (rows[i].kind === "head" ? `h:${rows[i].provider}` : `${rows[i].sel ? "s" : "m"}:${rows[i].model.id}`),
             (range) => rows.slice(range.start, range.end).map((r) => this.pickerRow(t, r, picked)))
             // Rows are built during layout, where on_click throws and blanks the
             // whole list; the click belongs to the list and arrives as the row key.
             .on_item_click((key, cx) => {
-              if (this.editor && key.startsWith("m:")) { this.editor.selected = toggle(this.editor.selected, key.slice(2)); cx.notify(); }
+              if (this.editor && (key.startsWith("m:") || key.startsWith("s:"))) { this.editor.selected = toggle(this.editor.selected, key.slice(2)); cx.notify(); }
             })
             .size_full())
           .child(Scrollbar.vertical("model-rows").absolute().inset_0())
