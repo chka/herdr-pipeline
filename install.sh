@@ -7,4 +7,4 @@ here="$(cd "$(dirname "$0")" && pwd)"
 dest="${HERDR_APP_HOME:-$HOME/.config/herdr-app}/mods/pipeline"
 mkdir -p "$dest"
 cp "$here"/mods/pipeline/*.js "$here"/mods/pipeline/mod.json "$dest"/
-herdr-app check
+herdr-app check "$dest"
