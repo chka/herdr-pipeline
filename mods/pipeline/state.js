@@ -89,7 +89,11 @@ export function matchSession(live, f, agents) {
 export function shortModel(id) {
   const noScheme = String(id).replace(/^[a-z]+:/i, "");
   const slash = noScheme.lastIndexOf("/");
-  return slash >= 0 ? noScheme.slice(slash + 1) : noScheme;
+  const tail = slash >= 0 ? noScheme.slice(slash + 1) : noScheme;
+  // claude-sonnet-latest reads better as "Claude Sonnet (latest)".
+  const latest = /^(.*)-latest$/.exec(tail);
+  if (latest) return `${latest[1].split("-").map((w) => w.charAt(0).toUpperCase() + w.slice(1)).join(" ")} (latest)`;
+  return tail;
 }
 
 /** @param {unknown} n */

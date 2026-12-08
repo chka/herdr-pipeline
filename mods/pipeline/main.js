@@ -496,7 +496,13 @@ export default class Pipeline extends View {
         // Only the rows on screen are built each frame: the catalogue runs to hundreds.
         ? div().relative().h(Math.min(LIST_H, rows.length * ROW_H)).rounded(6).border_1().border_color(t.border).bg(t.background)
           .child(v_virtual_list("model-rows", rows.length, ROW_H, (i) => (rows[i].kind === "head" ? `h:${rows[i].provider}` : `m:${rows[i].model.id}`),
-            (range) => rows.slice(range.start, range.end).map((r) => this.pickerRow(t, r, picked))).size_full())
+            (range) => rows.slice(range.start, range.end).map((r) => this.pickerRow(t, r, picked)))
+            // Rows are built during layout, where on_click throws and blanks the
+            // whole list; the click belongs to the list and arrives as the row key.
+            .on_item_click((key, cx) => {
+              if (this.editor && key.startsWith("m:")) { this.editor.selected = toggle(this.editor.selected, key.slice(2)); cx.notify(); }
+            })
+            .size_full())
           .child(Scrollbar.vertical("model-rows").absolute().inset_0())
         : div().text_size(11).text_color(t.dim).child("No model matches.")))
       .child(h_flex().gap(6).justify_end()
@@ -512,7 +518,6 @@ export default class Pipeline extends View {
     }
     const m = r.model, on = picked.has(m.id), cost = price(m);
     return h_flex().id(`pick-${m.id}`).h(ROW_H).px(8).gap(8).items_center().cursor_pointer().hover((x) => x.bg(t.hover))
-      .on_click((_e, cx) => { if (this.editor) { this.editor.selected = toggle(this.editor.selected, m.id); cx.notify(); } })
       .child(div().size(14).flex_none().rounded(3).border_1().border_color(on ? t.accent : t.input).bg(on ? t.accent : t.background)
         .flex().items_center().justify_center().text_size(10).text_color(t.accent_foreground).child(on ? "✓" : ""))
       .child(div().flex_1().min_w(0).truncate().text_size(11).text_color(on ? t.foreground : t.muted).child(m.name))

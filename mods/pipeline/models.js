@@ -13,7 +13,9 @@ export function parseModels(j) {
     .filter((m) => m && typeof m.id === "string" && m.id)
     .map((m) => ({
       id: m.id,
-      name: typeof m.name === "string" && m.name ? m.name : shortModel(m.id),
+      // The catalogue prefixes names with the provider ("Anthropic: Claude Opus 5");
+      // the picker already groups by provider.
+      name: typeof m.name === "string" && m.name ? m.name.replace(/^[^:/]{1,40}:\s+/, "") : shortModel(m.id),
       provider: typeof m.provider === "string" && m.provider ? m.provider : "Other",
       inputPer1M: Number(m.inputPer1M) || 0,
       outputPer1M: Number(m.outputPer1M) || 0,
